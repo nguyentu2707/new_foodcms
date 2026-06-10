@@ -360,6 +360,58 @@ class AdminController extends Controller
     }
 
     /**
+     * Publish recipe using State Pattern.
+     */
+    public function publishRecipe(Request $request, Recipe $recipe)
+    {
+        try {
+            $context = new \App\States\Recipe\RecipeContext($recipe);
+            $context->publish();
+            
+            $message = "Đã duyệt công thức nấu ăn \"{$recipe->title}\" thành công!";
+            if ($request->ajax()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => $message,
+                    'status' => $context->getStatusName()
+                ]);
+            }
+            return redirect()->back()->with('success', $message);
+        } catch (\Exception $e) {
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 400);
+            }
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
+
+    /**
+     * Reject recipe using State Pattern.
+     */
+    public function rejectRecipe(Request $request, Recipe $recipe)
+    {
+        try {
+            $context = new \App\States\Recipe\RecipeContext($recipe);
+            $context->reject();
+            
+            $message = "Đã từ chối công thức nấu ăn \"{$recipe->title}\" thành công!";
+            if ($request->ajax()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => $message,
+                    'status' => $context->getStatusName()
+                ]);
+            }
+            return redirect()->back()->with('success', $message);
+        } catch (\Exception $e) {
+            if ($request->ajax()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 400);
+            }
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
+
+    /**
      * Categories list & management.
      */
     public function categories()

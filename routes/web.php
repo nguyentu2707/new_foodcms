@@ -6,7 +6,7 @@ use App\Http\Controllers\AuthController;
 
 // 1. Trang chủ
 Route::get('/', function () {
-    $allRecipes = \App\Models\Recipe::with('category')->get();
+    $allRecipes = \App\Models\Recipe::with('category')->approved()->get();
     $allCategories = \App\Models\Category::get();
 
     $featuredRecipes = $allRecipes->count() >= 3 ? $allRecipes->random(3) : $allRecipes;
@@ -37,6 +37,7 @@ Route::get('/api/search-suggestions', function (Illuminate\Http\Request $request
         return response()->json([]);
     }
     $recipes = \App\Models\Recipe::select('id', 'title', 'slug', 'image')
+        ->approved()
         ->whereLikeWithoutAccents('title', "%{$query}%")
         ->take(8)
         ->get();
@@ -44,92 +45,7 @@ Route::get('/api/search-suggestions', function (Illuminate\Http\Request $request
 });
 
 // 2. Trang kết quả tìm kiếm
-Route::get('/search', function (Illuminate\Http\Request $request) {
-    $type = $request->input('type');
-    $query = $request->input('query', '');
-
-    // Map old sidebar queries if necessary
-    if ($query === 'Danh mục') { $type = 'category'; $query = ''; }
-    elseif ($query === 'Nguyên liệu') { $type = 'ingredient'; $query = ''; }
-    elseif ($query === 'Món ăn') { $type = 'dish'; $query = ''; }
-    elseif ($query === 'Thời gian nấu') { $type = 'time'; $query = ''; }
-
-    if (!$type) {
-        $type = $query ? 'dish' : 'category';
-    }
-
-    $recipesQuery = \App\Models\Recipe::with(['user', 'category', 'ingredients']);
-
-    // Filter by type
-    if ($type === 'category') {
-        $categorySlug = $request->input('category');
-        if ($categorySlug) {
-            $recipesQuery->whereHas('category', function ($q) use ($categorySlug) {
-                $q->where('slug', $categorySlug);
-            });
-        }
-        if ($query) {
-            $recipesQuery->where(function ($q) use ($query) {
-                $q->whereLikeWithoutAccents('title', "%{$query}%")
-                  ->orWhereHas('category', function ($q2) use ($query) {
-                      $q2->whereLikeWithoutAccents('name', "%{$query}%");
-                  });
-            });
-        }
-    } elseif ($type === 'ingredient') {
-        $ingredientName = $request->input('ingredient');
-        if ($ingredientName) {
-            $recipesQuery->whereHas('ingredients', function ($q) use ($ingredientName) {
-                $q->where('name', $ingredientName);
-            });
-        }
-        if ($query) {
-            $recipesQuery->whereHas('ingredients', function ($q) use ($query) {
-                $q->whereLikeWithoutAccents('name', "%{$query}%");
-            });
-        }
-    } elseif ($type === 'author') {
-        if ($query) {
-            $recipesQuery->whereHas('user', function ($q) use ($query) {
-                $q->whereLikeWithoutAccents('name', "%{$query}%")
-                  ->orWhereLikeWithoutAccents('username', "%{$query}%");
-            });
-        }
-    } elseif ($type === 'time') {
-        $timeRange = $request->input('time'); // quick, medium, long, slow
-        if ($timeRange) {
-            if ($timeRange === 'quick') {
-                $recipesQuery->where('time_to_cook', '<=', 15);
-            } elseif ($timeRange === 'medium') {
-                $recipesQuery->whereBetween('time_to_cook', [16, 30]);
-            } elseif ($timeRange === 'long') {
-                $recipesQuery->whereBetween('time_to_cook', [31, 60]);
-            } elseif ($timeRange === 'slow') {
-                $recipesQuery->where('time_to_cook', '>', 60);
-            }
-        }
-        if ($query) {
-            $recipesQuery->whereLikeWithoutAccents('title', "%{$query}%");
-        }
-    } else { // default is 'dish' or others
-        if ($query) {
-            $recipesQuery->whereLikeWithoutAccents('title', "%{$query}%");
-        }
-    }
-
-    $recipes = $recipesQuery->orderBy('id', 'desc')->get();
-
-    // Load helper data for selectors
-    $categories = \App\Models\Category::all();
-    
-    // Get popular ingredients by counting their recipes in the DB
-    $popularIngredients = \App\Models\Ingredient::withCount('recipes')
-        ->orderBy('recipes_count', 'desc')
-        ->take(12)
-        ->get();
-
-    return view('search', compact('query', 'type', 'recipes', 'categories', 'popularIngredients'));
-})->name('search');
+Route::get('/search', [\App\Http\Controllers\SearchController::class, 'index'])->name('search');
 
 // 3. Các trang chức năng (Yêu cầu đăng nhập)
 Route::middleware('auth')->group(function () {
@@ -351,6 +267,8 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     // Quản lý công thức nấu ăn (Recipes)
     Route::get('/recipes', [\App\Http\Controllers\AdminController::class, 'recipes'])->name('recipes');
     Route::get('/recipes/{recipe}/detail', [\App\Http\Controllers\AdminController::class, 'recipeDetail'])->name('recipes.detail');
+    Route::post('/recipes/{recipe}/publish', [\App\Http\Controllers\AdminController::class, 'publishRecipe'])->name('recipes.publish');
+    Route::post('/recipes/{recipe}/reject', [\App\Http\Controllers\AdminController::class, 'rejectRecipe'])->name('recipes.reject');
     Route::delete('/recipes/{recipe}', [\App\Http\Controllers\AdminController::class, 'deleteRecipe'])->name('recipes.delete');
     
     // Quản lý danh mục (Categories)

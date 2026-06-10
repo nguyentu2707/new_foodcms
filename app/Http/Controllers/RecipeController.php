@@ -68,68 +68,21 @@ class RecipeController extends Controller
                 $imageUrl = Storage::url($path);
             }
 
-            // 2. Tạo slug độc nhất
-            $slug = Str::slug($request->title);
-            $originalSlug = $slug;
-            $count = 1;
-            while (Recipe::where('slug', $slug)->exists()) {
-                $slug = $originalSlug . '-' . $count;
-                $count++;
-            }
-
-            // 3. Tạo Recipe
-            $isPremium = $request->boolean('is_premium');
-            $price = $isPremium ? floatval($request->input('price', 0)) : 0.00;
-
-            $recipe = Recipe::create([
-                'user_id' => auth()->id(),
-                'category_id' => $request->category_id,
-                'title' => $request->title,
-                'slug' => $slug,
-                'description' => $request->description,
-                'time_to_cook' => $request->time_to_cook,
-                'difficulty' => $request->difficulty,
-                'image' => $imageUrl,
-                'tips' => $request->tips,
-                'views_count' => 0,
-                'is_premium' => $isPremium,
-                'price' => $price,
-            ]);
-
-            // 4. Lưu nguyên liệu và gắn quan hệ pivot
-            foreach ($request->ingredients as $ingData) {
-                if (empty($ingData['name'])) continue;
-
-                // Tìm hoặc tạo mới nguyên liệu
-                $ingredient = Ingredient::firstOrCreate([
-                    'name' => trim($ingData['name'])
-                ]);
-
-                // Đính kèm vào recipe
-                $recipe->ingredients()->attach($ingredient->id, [
-                    'quantity' => $ingData['quantity'] ?? '',
-                    'unit' => $ingData['unit'] ?? ''
-                ]);
-            }
-
-            // 5. Lưu các bước nấu ăn
-            foreach ($request->steps as $index => $stepData) {
-                if (empty($stepData['content'])) continue;
-
-                $stepImageUrl = null;
-                // Nếu có file ảnh của bước nấu cụ thể này
-                if (isset($stepData['image']) && $request->hasFile("steps.{$index}.image")) {
-                    $stepPath = $request->file("steps.{$index}.image")->store('steps', 'public');
-                    $stepImageUrl = Storage::url($stepPath);
+            // Trích xuất hình ảnh của các bước nấu (nếu có) thành cấu trúc mảng
+            $stepImages = [];
+            if ($request->has('steps')) {
+                foreach ($request->steps as $index => $stepData) {
+                    $stepImages[$index] = ['image' => $request->file("steps.{$index}.image") ?? null];
                 }
-
-                Step::create([
-                    'recipe_id' => $recipe->id,
-                    'order' => $index + 1,
-                    'content' => $stepData['content'],
-                    'image' => $stepImageUrl,
-                ]);
             }
+
+            // BUILDER PATTERN: Khởi tạo Recipe thông qua Builder
+            $builder = new \App\Builders\RecipeBuilder();
+            
+            $recipe = $builder->addBasicInfo($request->all(), $imageUrl)
+                              ->addIngredients($request->ingredients)
+                              ->addSteps($request->steps, $stepImages)
+                              ->build();
 
             DB::commit();
 
@@ -184,6 +137,7 @@ class RecipeController extends Controller
     {
         $user = auth()->user();
         $isLiked = false;
+
         if ($user->likedRecipes()->where('recipe_id', $recipe->id)->exists()) {
             $user->likedRecipes()->detach($recipe->id);
             $message = 'Đã bỏ thích món ăn!';
@@ -191,6 +145,13 @@ class RecipeController extends Controller
             $user->likedRecipes()->attach($recipe->id);
             $message = 'Đã thích món ăn!';
             $isLiked = true;
+
+            // OBSERVER PATTERN: Gắn (Attach) tác giả vào danh sách theo dõi và thông báo (notify)
+            if ($recipe->user_id !== $user->id) { // Không thông báo nếu tự like bài của mình
+                $authorObserver = new \App\Observers\UserAuthor($recipe->user);
+                $recipe->attach($authorObserver);
+                $recipe->like($user);
+            }
         }
 
         // Tự động kiểm tra nâng cấp cấp bậc của tác giả công thức

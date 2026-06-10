@@ -24,10 +24,17 @@ class CommentController extends Controller
         ]);
 
         // Tạo bình luận liên kết với món ăn và người dùng đang đăng nhập
-        $recipe->comments()->create([
+        $comment = $recipe->comments()->create([
             'user_id' => auth()->id(),
             'content' => $validatedData['content'],
         ]);
+
+        // OBSERVER PATTERN: Gắn (Attach) tác giả vào danh sách theo dõi và thông báo (notify)
+        if ($recipe->user_id !== auth()->id()) { // Không thông báo nếu tự bình luận vào bài của mình
+            $authorObserver = new \App\Observers\UserAuthor($recipe->user);
+            $recipe->attach($authorObserver);
+            $recipe->comment($comment);
+        }
 
         // Quay lại trang trước kèm theo thông báo thành công (cuộn tới phần bình luận)
         return redirect()->to(url()->previous() . '#comments-section')->with('success', 'Bình luận của bạn đã được đăng thành công!');
